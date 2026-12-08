@@ -57,20 +57,24 @@ LLM judge. Each score is the proportion of reference facts judged to be correctl
 preserved in the parsed output, accounting for missing or contradictory
 information (0–1; higher is better).
 
-| Evaluation set | Contents | Public availability | ours<br>(conf.1) | ours<br>(conf.2) | mineru-2.5-pro<br>(advanced xhigh) | infinity-parser-v2-pro<br>(bf16) |
+| Evaluation set | Contents | Public availability | ours<br>(conf.1) | gpt-6.2-sol only | mineru-2.5-pro<br>(advanced xhigh) | infinity-parser-v2-pro<br>(bf16) |
 | --- | --- | --- | --- | --- | --- | --- |
-| dp_evalset_general.pdf | Moderate difficulty.<br>Business reports, maintenance manuals, price lists, and scanned presentation slides | Internal benchmark (not publicly available) | 0.983 | 0.968 | 0.978 | **0.988** |
-| dp_evalset_manufacturing.pdf | Extremely difficult.<br>Complex manufacturing documents, including manufacturing processes | Internal benchmark (not publicly available) | **0.84** | 0.783 | 0.747 | 0.792 |
-| dp_evalset_simple.pdf | Easy. ebook | Public | **0.998** | **0.998** | 0.988 | 0.942 |
-| dp_evalset_design.pdf | Difficult. Pseudonymized design specifications and review documents | Public | **0.96** | 0.798 | 0.841 | 0.821 |
-| dp_evalset_external.pdf | Difficult.<br>A collection of challenging samples for traditional parsers | Public | **0.882** | 0.87 | 0.748 | 0.688 |
+| dp_evalset_general.pdf | Moderate difficulty.<br>Business reports, maintenance manuals, price lists, and scanned presentation slides | Internal benchmark (not publicly available) | 0.9878 | 0.9711 | 0.978 | **0.988** |
+| dp_evalset_manufacturing.pdf | Extremely difficult.<br>Complex manufacturing documents, including manufacturing processes | Internal benchmark (not publicly available) | **0.8563** | 0.8138 | 0.747 | 0.792 |
+| dp_evalset_simple.pdf | Easy. ebook | Public | **1** | **1** | 0.988 | 0.942 |
+| dp_evalset_design.pdf | Difficult. Pseudonymized design specifications and review documents | Public | 0.954 | **0.9669** | 0.841 | 0.821 |
+| dp_evalset_external.pdf | Difficult.<br>A collection of challenging samples for traditional parsers | Public | **0.9397** | 0.9256 | 0.748 | 0.688 |
 
 The three included evaluation sets are source-tree assets; their
 [origin and redistribution records](docs/model-and-data-assets.md) apply separately
 from the parser code license.
 
-- Configuration 1: the `default.yaml` pipeline. `router: on`, `layout_parser: dolphin-v2`, `light_vlm: gpt-5.4-mini`, `medium_vlm: gemini-3.5-flash`, `heavy_vlm: gemini-3.1-pro-preview`.
-- Configuration 2: `layout_parser: dolphin-v1.5`; all other settings are the same as Configuration 1.
+- Configuration 1: `default.yaml`, `router: on`, `layout_parser: dolphin-v2`, `light_vlm: gpt-6-luna`, `medium_vlm: gpt-6.1-terra`, `heavy_vlm: gpt-6.2-sol`.
+- `gpt-6.2-sol only`: direct page-image-to-Markdown parsing with `reasoning effort: low`.
+
+This repository includes only Dolphin v1.5 usage. To test the benchmark setup,
+follow the [recommended settings](#recommended-settings) and use Dolphin v2.
+See [experiment conditions and parsing prompt](docs/evaluation.md) for details.
 
 To run the evaluation, refer to [tools/eval](tools/eval) for the public evaluation
 sets and ground-truth facts, and [eval_prompt.md](tools/eval/eval_prompt.md) for the
@@ -80,12 +84,12 @@ released.
 ### Processing cost, speed and model plans
 
 HMG-Doc Parser currently uses commercial VLMs, which incur token charges.
-Processing costs approximately **USD 0.01–0.03 per page**, depending on document
+Processing costs approximately **USD 0.007–0.02 per page**, depending on document
 complexity. (Commercial document parsing models typically cost approximately
-**USD 0.01–0.06 per page**.)
+**USD 0.01–0.06 per page**.) The `gpt-6.2-sol only` baseline cost **USD 0.0168 per page**.
 
-With Configuration 1, max_worker 8, and an NVIDIA L4 GPU, a 126-page document
-was processed in 2 minutes 4 seconds.
+A previously reported run with max_worker 8 and an NVIDIA L4 GPU processed
+a 126-page document in 2 minutes 4 seconds.
 
 > We aim to reduce parsing costs with models we train ourselves and are developing
 > plans to make these models publicly available for the community.
@@ -101,8 +105,8 @@ running layout and OCR locally does not remove this requirement.
 | Layout parser for commercial use | [PP-DocLayoutV3](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3) (Apache 2.0) |
 | Layout parser | Dolphin v2 (3B), as used in benchmark configuration 1 |
 | OCR | PaddleOCR v5 mobile: `PP-OCRv5_mobile_det` + `korean_PP-OCRv5_mobile_rec` |
-| Heavy VLM | `gemini-3.1-pro` or better |
-| Medium VLM | `gemini-3.8-flash` or better |
+| Heavy VLM | `gpt-6.2-sol` or better |
+| Medium VLM | `gpt-6.1-terra` or better |
 | Light VLM | `gpt-6-luna` or better |
 
 Dolphin v2 is available for research use only. Consider PP-DocLayoutV3 for
@@ -199,7 +203,7 @@ configured output directory.
 | Configuration and endpoints | [YAML configuration](docs/configuration.md) · [Providers](docs/providers.md) |
 | Architecture and development | [Architecture](docs/architecture.md) · [Development](docs/development.md) |
 | Optional features | [Router, config editor, Langfuse, and Confluence](docs/optional-capabilities.md) |
-| Evaluation | [Evaluation guide](tools/eval/README.md) |
+| Evaluation | [Evaluation guide](docs/evaluation.md) |
 
 
 ## Contributing

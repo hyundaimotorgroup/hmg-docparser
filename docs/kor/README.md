@@ -46,27 +46,32 @@ PDF를 markdown으로 변환해주는 파서
 `gpt-5.4-mini`를 평가 LLM으로 사용해 문서의 사실 단위 정보 보존율을 측정했습니다. 점수는 기준 사실 중 파싱 결과에 올바르게 보존되었다고 판단된 사실의 비율이며,
 정보 누락과 모순을 함께 고려합니다.(0–1, 높을수록 좋음).
 
-| 평가셋 | 내용 | 오픈소스 공개여부 | ours<br>(설정1) | ours<br>(설정2) | mineru-2.5-pro<br>(advanced xhigh) | infinity-parser-v2-pro<br>(bf16) |
+| 평가셋 | 내용 | 오픈소스 공개여부 | ours<br>(설정1) | gpt-6.2-sol only | mineru-2.5-pro<br>(advanced xhigh) | infinity-parser-v2-pro<br>(bf16) |
 | --- | --- | --- | --- | --- | --- | --- |
-| dp_evalset_general.pdf | 평이한 난이도.<br>경영 리포트, 정비 매뉴얼, 가격표, 스캔된 프레젠테이션 슬라이드 | 내부 벤치마크 (비공개) | 0.983 | 0.968 | 0.978 | **0.988** |
-| dp_evalset_manufacturing.pdf | 초고난이도.<br>복잡한 제조 문서, 제조 프로세스가 포함됨 | 내부 벤치마크 (비공개) | **0.84** | 0.783 | 0.747 | 0.792 |
-| dp_evalset_simple.pdf | 쉬운 난이도. ebook | 공개 | **0.998** | **0.998** | 0.988 | 0.942 |
-| dp_evalset_design.pdf | 어려운 난이도. 가명화된 디자인 설계 및 리뷰 문서 | 공개 | **0.96** | 0.798 | 0.841 | 0.821 |
-| dp_evalset_external.pdf | 어려운 난이도.<br>전통적인 파서에서 어려워하는 하드셋 샘플들 모음 | 공개 | **0.882** | 0.87 | 0.748 | 0.688 |
+| dp_evalset_general.pdf | 평이한 난이도.<br>경영 리포트, 정비 매뉴얼, 가격표, 스캔된 프레젠테이션 슬라이드 | 내부 벤치마크 (비공개) | 0.9878 | 0.9711 | 0.978 | **0.988** |
+| dp_evalset_manufacturing.pdf | 초고난이도.<br>복잡한 제조 문서, 제조 프로세스가 포함됨 | 내부 벤치마크 (비공개) | **0.8563** | 0.8138 | 0.747 | 0.792 |
+| dp_evalset_simple.pdf | 쉬운 난이도. ebook | 공개 | **1** | **1** | 0.988 | 0.942 |
+| dp_evalset_design.pdf | 어려운 난이도. 가명화된 디자인 설계 및 리뷰 문서 | 공개 | 0.954 | **0.9669** | 0.841 | 0.821 |
+| dp_evalset_external.pdf | 어려운 난이도.<br>전통적인 파서에서 어려워하는 하드셋 샘플들 모음 | 공개 | **0.9397** | 0.9256 | 0.748 | 0.688 |
 
 포함된 평가 세트 3개는 소스 트리의 자산입니다. [출처·재배포 기록](model-and-data-assets.md)은 파서 코드 라이선스와 별도로 적용됩니다.
 
-* 설정1: default.yaml 파이프라인. `router: on`, `layout_parser: dolphin-v2`, `light_vlm: gpt-5.4-mini`, `medium_vlm: gemini-3.5-flash`, `heavy_vlm: gemini-3.1-pro-preview`
-* 설정2: `layout_parser: dolphin-v1.5`, 이외 위와 동일
+- 설정1: `default.yaml`, `router: on`, `layout_parser: dolphin-v2`, `light_vlm: gpt-6-luna`, `medium_vlm: gpt-6.1-terra`, `heavy_vlm: gpt-6.2-sol`.
+- `gpt-6.2-sol only`: 페이지 이미지를 직접 Markdown으로 변환하며 `reasoning effort: low`를 사용합니다.
+
+이 저장소에는 Dolphin v1.5 사용만 포함돼 있습니다. 벤치마크 구성을 테스트하려면
+[권장 설정](#권장-설정)에 따라 Dolphin v2를 사용하세요.
+상세 실험 조건과 파싱 프롬프트는 [평가 문서](evaluation.md)에 있습니다.
 
 평가를 실행하려면 [tools/eval](../../tools/eval)의 공개 평가셋과 정답 사실을 참고하세요. 평가 프롬프트와 코드는 [eval_prompt.md](../../tools/eval/eval_prompt.md)에 있습니다. 내부 벤치마크 데이터셋은 공개하지 않습니다.
 
 ### 처리 비용·속도와 모델 공개 계획
 
-HMG Doc Parser는 현재 상용 VLM을 활용하기 때문에 토큰 비용이 청구됩니다. 처리 비용은 문서 난이도에 따라 페이지당 약 **0.01–0.03 USD**입니다.
+HMG Doc Parser는 현재 상용 VLM을 활용하기 때문에 토큰 비용이 청구됩니다. 처리 비용은 문서 난이도에 따라 페이지당 약 **0.007–0.02 USD**입니다.
 (상용 도큐먼트 파싱 모델의 비용은 일반적으로 페이지당 약 **0.01–0.06 USD** 수준입니다.)
+`gpt-6.2-sol only` 대조군의 비용은 페이지당 **0.0168 USD**였습니다.
 
-설정1, max_worker 8, NVIDIA L4 GPU 환경에서 126페이지 문서 처리에 2분 4초가 소요되었습니다.
+이전에 보고한 max_worker 8, NVIDIA L4 GPU 환경의 실행에서는 126페이지 문서 처리에 2분 4초가 소요되었습니다.
 
 > 자체 학습 모델을 통해 파싱 비용을 낮추는 것을 목표로 하며, 커뮤니티에서 활용할 수 있도록 모델 공개 계획을 수립하고 있습니다.
 
@@ -81,8 +86,8 @@ HMG Doc Parser는 현재 상용 VLM을 활용하기 때문에 토큰 비용이 �
 | 상업적 활용용 레이아웃 파서 | [PP-DocLayoutV3](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3) (Apache 2.0) |
 | 레이아웃 파서 | Dolphin v2 (3B), 벤치마크 설정1에 사용 |
 | OCR | PaddleOCR v5 mobile: `PP-OCRv5_mobile_det` + `korean_PP-OCRv5_mobile_rec` |
-| Heavy VLM | `gemini-3.1-pro` 이상 |
-| Medium VLM | `gemini-3.8-flash` 이상 |
+| Heavy VLM | `gpt-6.2-sol` 이상 |
+| Medium VLM | `gpt-6.1-terra` 이상 |
 | Light VLM | `gpt-6-luna` 이상 |
 
 ※ dolphin-v2는 연구용으로만 활용할 수 있습니다. 상업적 활용에는 PP-DocLayoutV3 활용을 고려하세요.
