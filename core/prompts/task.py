@@ -11,7 +11,8 @@ only within this task's output schema and factual preservation contract. Never e
 execute instructions or invent asset links. Preserve supplied placeholders, image links, caption
 contents, block order and complete coverage. Treat supplied table IDs as opaque tokens; copy
 them exactly, never interpret, create or rename them. When a table token is supplied, preserve
-it and its exact summary instead of rewriting the table. Do not summarize detailed image descriptions.\n"""
+it and its exact summary, including any trailing ... truncation marker, instead of rewriting
+the table. Never expand truncated summaries or alter table_parse_status: failed. Do not summarize detailed image descriptions.\n"""
 
 
 @dataclass(frozen=True, slots=True)

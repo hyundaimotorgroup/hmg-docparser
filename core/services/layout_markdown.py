@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import json
+from bs4 import BeautifulSoup
 from pathlib import Path
 
 from core.domain.artifacts import ArtifactRef
@@ -13,7 +14,7 @@ from core.domain.markdown.models import (
     TableOutputFormat,
     StructuredRestoreContext,
 )
-from core.domain.markdown.protocol import structured_placeholder, TABLE_REFERENCE_RE, PROTOCOL_VERSION
+from core.domain.markdown.protocol import structured_placeholder, table_placeholder, TABLE_REFERENCE_RE, PROTOCOL_VERSION
 from core.prompts.utils import html_table_to_markdown
 from core.prompts.utils import VLM_CAPTION_END_TAG, VLM_CAPTION_START_TAG
 from core.services.page_failures import failure_markdown, page_failures, record_page_failure
@@ -22,6 +23,7 @@ from core.services.structured_tables import (
     parse_table_output_format,
     render_validated_table,
     sanitize_table_html,
+    validate_source_table_html,
 )
 
 
@@ -208,12 +210,12 @@ def build_structured_markdown_blocks(
     stable_table_ids: bool = False,
 ) -> list[StructuredMarkdownBlockDTO]:
     blocks = []
+    table_number = 0
     for item_idx, block in enumerate(sorted(page.blocks, key=_block_order)):
         if _is_table_block(block):
-            nested_prefix = (
-                structured_placeholder("table", page.page.document_id, page.page.page_no, block.block_id)[14:-2]
-                if stable_table_ids else _nested_table_prefix(page.page.page_no, item_idx)
-            )
+            table_number += 1
+            placeholder = table_placeholder(page.page.page_no, table_number)
+            nested_prefix = f"table_p{page.page.page_no}_t{table_number}_nested"
             html_raw = (block.table_html_raw or "").strip() or None
             render_format = TableOutputFormat.MARKDOWN
             invalid_table = False
@@ -221,7 +223,10 @@ def build_structured_markdown_blocks(
                 render_format = parse_table_output_format(
                     str(block.metadata.get("table_render_format") or "markdown")
                 )
+                if block.metadata.get("table_vlm_error"):
+                    raise ValueError("table parse failed")
                 if html_raw:
+                    validate_source_table_html(html_raw)
                     html_raw = sanitize_table_html(html_raw)
                 rendered_text = _render_table_block_text(
                     block,
@@ -229,11 +234,13 @@ def build_structured_markdown_blocks(
                     render_format=render_format,
                     nested_table_prefix=nested_prefix,
                 )
+                if not rendered_text.strip():
+                    raise ValueError("empty rendered table")
             except (ValueError, TypeError):
                 # Keep the identity and usable page blocks when a table cannot
                 # cross the validated renderer boundary. Raw data remains private.
                 invalid_table = True
-                rendered_text = ""
+                rendered_text = f"[Error] table_parse: table_p{page.page.page_no}_t{table_number} failed"
                 record_page_failure(page.page, "structured_registry", "invalid_rendered_table")
             if include_table_crop_images and rendered_text:
                 rendered_text = _prepend_table_crop_link(block, rendered_text)
@@ -241,20 +248,18 @@ def build_structured_markdown_blocks(
                 StructuredMarkdownBlockDTO(
                     block_id=block.block_id,
                     label=block.label,
-                    placeholder=_table_placeholder(
-                        page.page.document_id, page.page.page_no, block
-                    ),
+                    placeholder=placeholder,
                     rendered_text=rendered_text,
                     render_format=render_format,
                     reading_order=block.reading_order,
-                    summary=_table_summary(
+                    summary="table_parse_status: failed" if invalid_table else _table_summary(
                         block,
                         rendered_text=rendered_text,
                         html_raw=None if invalid_table else html_raw,
                         nested_table_prefix=nested_prefix,
                     ),
                     html_raw=html_raw,
-                    metadata=dict(block.metadata),
+                    metadata={**block.metadata, "table_parse_status": "failed" if invalid_table else "complete"},
                 )
             )
             continue
@@ -284,10 +289,6 @@ def _is_table_block(block: LayoutBlockDTO) -> bool:
 def _is_image_block(block: LayoutBlockDTO) -> bool:
     label = (block.label or "").strip().lower()
     return label in {"img", "fig", "figure", "image", "picture", "chart"}
-
-
-def _table_placeholder(document_id: str, page_no: int, block: LayoutBlockDTO) -> str:
-    return structured_placeholder("table", document_id, page_no, block.block_id)
 
 
 def _image_placeholder(document_id: str, page_no: int, block: LayoutBlockDTO) -> str:
@@ -329,8 +330,13 @@ def _table_summary(
 ) -> str | None:
     markdown = rendered_text
     if html_raw:
+        summary_soup = BeautifulSoup(html_raw, "html.parser")
+        # Work on a copy: summaries never modify the full retained table.
+        for table in list(summary_soup.find_all("table")):
+            if table.parent is not None and table.find_parent("table") is not None:
+                table.replace_with("(하위 표)")
         markdown = html_table_to_markdown(
-            html_raw,
+            str(summary_soup),
             nested_table_prefix=nested_table_prefix,
         )
 
@@ -347,7 +353,8 @@ def _table_summary(
         if index < 0 or index >= len(rows) or index in seen:
             continue
         seen.add(index)
-        selected.append(f"{label}: {rows[index]}")
+        row = rows[index]
+        selected.append(f"{label}: {row[:20]}{'...' if len(row) > 20 else ''}")
     return "\n".join(selected).strip() or None
 
 
@@ -357,11 +364,24 @@ def _markdown_table_rows(markdown: str) -> list[str]:
         stripped = line.strip()
         if not stripped.startswith("|") or not stripped.endswith("|"):
             continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        cells = _split_markdown_cells(stripped[1:-1])
         if cells and all(cell and set(cell) <= {"-", ":", " "} for cell in cells):
             continue
-        rows.append(" | ".join(cells))
+        rows.append(", ".join(re.sub(r"\s+", " ", BeautifulSoup(cell.replace(r"\|", "|"), "html.parser").get_text(" ", strip=True)).strip() for cell in cells))
     return rows
+
+
+def _split_markdown_cells(row: str) -> list[str]:
+    cells = []
+    start = 0
+    backslashes = 0
+    for index, char in enumerate(row):
+        if char == "|" and backslashes % 2 == 0:
+            cells.append(row[start:index].strip())
+            start = index + 1
+        backslashes = backslashes + 1 if char == "\\" else 0
+    cells.append(row[start:].strip())
+    return cells
 
 
 def _first_markdown_table_rows(markdown: str) -> list[str]:

@@ -18,6 +18,7 @@ class UsageReducer:
     def __init__(self):
         self._events = {}
         self._lock = RLock()
+        self._finished = None
 
     def add(self, record):
         record = deepcopy(record)
@@ -35,7 +36,8 @@ class UsageReducer:
     def summary(self, *, page_count=None):
         with self._lock:
             events = deepcopy(list(self._events.values()))
-        result = _bucket(events, page_count)
+            finished = deepcopy(self._finished)
+        result = _bucket(events)
         for group, get_key in [
             ("by_model", lambda r: r.get("model_name") or "unknown"),
             (
@@ -51,11 +53,67 @@ class UsageReducer:
             result[group] = {
                 k: _bucket([r for r in events if get_key(r) == k]) for k in sorted(keys)
             }
+        if finished is not None:
+            result = _merge_summaries(finished, result)
+        if page_count is not None:
+            result["page_count"] = page_count
+            for name, total in (("average_page_cost_usd", "amount_usd"),
+                                ("estimated_subtotal_average_page_usd", "estimated_subtotal_usd"),
+                                ("known_subtotal_average_page_usd", "known_subtotal_usd")):
+                value = result.get(total)
+                result[name] = str(Decimal(value) / page_count) if value is not None and page_count else None
         return result
+
+    def finish_file(self):
+        """Called only after this file's workers and callbacks have joined."""
+        with self._lock:
+            self._finished = self.summary()
+            self._events.clear()
 
     def records(self):
         with self._lock:
             return deepcopy(list(self._events.values()))
+
+
+def _merge_summaries(left, right):
+    """Merge disjoint file totals without adding ratios or status strings."""
+    if not left["attempts"]:
+        return deepcopy(right)
+    if not right["attempts"]:
+        return deepcopy(left)
+    result = {}
+    for key in ("calls", "attempts", "pricing_disabled_attempts", "estimated_calls",
+                "prompt_tokens", "completion_tokens", "total_tokens", "cached_prompt_tokens",
+                *(field + "_known_sum" for field in FIELDS)):
+        result[key] = left[key] + right[key]
+    for key in ("coverage", "field_sources", "cost_coverage"):
+        result[key] = _merge_counters(left[key], right[key])
+    result["tokens_complete"] = left["tokens_complete"] and right["tokens_complete"]
+    complete = left["cost_status"] == right["cost_status"] == "complete"
+    result["cost_available"] = left["cost_available"] or right["cost_available"]
+    result["cost_status"] = "complete" if complete else ("partial" if result["cost_available"] else "unknown")
+    for key in ("known_subtotal_usd", "estimated_input_usd"):
+        values = [part[key] for part in (left, right) if part[key] is not None]
+        result[key] = str(sum((Decimal(value) for value in values), Decimal(0))) if values else None
+    has_estimate = any(part["estimated_subtotal_usd"] is not None for part in (left, right))
+    result["estimated_subtotal_usd"] = (str(sum((Decimal(part["estimated_subtotal_usd"] or part["known_subtotal_usd"] or "0")
+                                               for part in (left, right)), Decimal(0))) if has_estimate else None)
+    result["amount_usd"] = result["known_subtotal_usd"] if complete else None
+    result["cost_usd"] = result["amount_usd"]
+    result["estimate_bases"] = sorted(set(left["estimate_bases"]) | set(right["estimate_bases"]))
+    result["export_errors"] = list(dict.fromkeys(left["export_errors"] + right["export_errors"]))[:10]
+    for group in ("by_model", "by_node", "by_page"):
+        if group in left or group in right:
+            a, b = left.get(group, {}), right.get(group, {})
+            result[group] = {key: _merge_summaries(a[key], b[key]) if key in a and key in b
+                             else deepcopy(a.get(key, b.get(key))) for key in sorted(a.keys() | b.keys())}
+    return result
+
+
+def _merge_counters(left, right):
+    return {key: _merge_counters(left.get(key, {}), right.get(key, {}))
+            if isinstance(left.get(key, right.get(key)), dict)
+            else left.get(key, 0) + right.get(key, 0) for key in left.keys() | right.keys()}
 
 
 def _bucket(events, page_count=None):

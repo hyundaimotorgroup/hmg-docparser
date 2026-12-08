@@ -9,6 +9,14 @@ change; separate offline checks from inference that transfers documents or costs
 
 ## Offline checks
 
+Parsing stability regression uses synthetic inputs and mocked providers; it
+does not call external models:
+
+```bash
+python -m pip install pytest
+python -m pytest -q tests/test_parsing_stability.py tests/test_batch_stability.py
+```
+
 ```bash
 python main.py --help
 python -m pip check
@@ -81,20 +89,6 @@ server. Fonts are detected automatically; if none are usable, verified Noto Sans
 KR and its OFL license are downloaded once into `tmp/paddle_fonts/` and reused.
 Set `PADDLE_PDX_LOCAL_FONT_FILE_PATH` in the environment or `.env` to override
 the font. See `--help` for options.
-
-Review regression options before a live comparison:
-
-```bash
-python tools/default_config_regression.py --help
-```
-
-Select `--config`, `--input`, and a profile-specific `--output-root`. Use
-`--record-baseline` for the initial authorized baseline, then the same selection
-without that flag to compare Markdown/metrics. Baseline metadata must match the
-unresolved pipeline hash and input hash before provider calls. Missing/mismatched
-baselines, empty output, or page-error output are rejected. Do not compare
-quickstart and default graph baselines. Model output variability can require
-review beyond token/sequence similarity thresholds.
 
 Record candidate commit, commands, OS/Python/dependencies, config/input hashes,
 model/server versions, data/cost prerequisites, results, and artifacts. Follow

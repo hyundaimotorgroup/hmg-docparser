@@ -30,7 +30,8 @@ from core.services.prompt_policy import (
     validate_extra_body,
 )
 from core.services.model_output import validate_model_output
-from core.domain.model_errors import EmptyModelResponse
+from core.domain.model_errors import EmptyModelResponse, RequestRetryBudget, pool_timeout_details
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 from core.domain.markdown.protocol import PROTOCOL_VERSION
 from core.adapters.models.capabilities import DEFAULT_CAPABILITIES
 from core.adapters.models.reasoning import resolve_reasoning, strip_legacy_reasoning
@@ -76,6 +77,11 @@ def _safe_provider_error(error):
     status = getattr(error, "status_code", None)
     if type(status) is int:
         details["http_status"] = status
+    details.update(pool_timeout_details(details.get("http_status"), str(error)))
+    if isinstance(error, PipelineCancelled):
+        details["code"] = "cancelled"
+    if isinstance(error, PipelineDeadlineExceeded):
+        details["code"] = "deadline_exceeded"
     body = getattr(error, "body", None)
     if isinstance(body, dict):
         value = body.get("error", body)
@@ -87,6 +93,21 @@ def _safe_provider_error(error):
                 ):
                     details[key] = item
     return details
+
+
+def _http_provider_error(response):
+    details = {"http_status": response.status_code}
+    if response.status_code == 500:
+        data = bytearray()
+        for chunk in response.iter_content(chunk_size=1024):
+            data.extend(chunk[:8192 - len(data)])
+            if len(data) >= 8192:
+                break
+        details.update(pool_timeout_details(500, data.decode("utf-8", errors="replace")))
+    return ProviderRequestError(
+        "provider HTTP failure", retryable=response.status_code == 429 or response.status_code >= 500,
+        details=details,
+    )
 
 
 @dataclass
@@ -329,10 +350,11 @@ class UnifiedLLMClient:
         deadline = time.monotonic() + self.timeout_seconds
         if self.deadline_monotonic is not None:
             deadline = min(deadline, self.deadline_monotonic)
-        for attempt in range(1, self.retry_max_attempts + 1):
+        retry_budget = RequestRetryBudget(self.retry_max_attempts)
+        for attempt in range(1, retry_budget.max_attempts + 1):
             self._raise_if_cancelled()
             if time.monotonic() >= deadline:
-                raise ProviderRequestError("model request deadline exceeded", details={"code": "deadline_exceeded"})
+                raise PipelineDeadlineExceeded("model request deadline exceeded")
             collector = UsageCollector(self.api_type)
             state = _CallState(
                 collector,
@@ -366,7 +388,7 @@ class UnifiedLLMClient:
                 processing = "validating"
                 self._raise_if_cancelled()
                 if time.monotonic() >= deadline:
-                    raise ProviderRequestError("model request deadline exceeded", details={"code": "deadline_exceeded"})
+                    raise PipelineDeadlineExceeded("model request deadline exceeded")
                 if isinstance(result, str) and not result.strip():
                     raise EmptyModelResponse()
                 if schema and isinstance(result, str):
@@ -377,7 +399,7 @@ class UnifiedLLMClient:
                             raise ValueError("strict model response must be valid JSON") from None
                         result = recover_structured_response(result)
                 result = validate_model_output(
-                    result, schema, policy=self.prompt_policy
+                    result, schema, policy=self.prompt_policy, table_output=task_prompt.task_name == "TABLE_PARSE"
                 )
                 processing = "success"
             except BaseException as exc:
@@ -493,6 +515,8 @@ class UnifiedLLMClient:
                 return result
             if isinstance(error, BaseException) and not isinstance(error, Exception):
                 raise error
+            if isinstance(error, (PipelineCancelled, PipelineDeadlineExceeded)):
+                raise error
             retryable = (
                 collector.request_started
                 and (not collector.response_complete or isinstance(error, EmptyModelResponse))
@@ -500,27 +524,30 @@ class UnifiedLLMClient:
                     error, (ReadTimeout, ConnectTimeout, ConnectionError)
                 )
             )
-            if (
-                not retryable
-                or attempt >= self.retry_max_attempts
-                or time.monotonic() >= deadline
-            ):
+            details = _safe_provider_error(error)
+            delay = retry_budget.delay(
+                attempt, pool_timeout=details.get("code") == "pool_acquire_timeout",
+                retryable=retryable, ordinary_delay=_retry_delay_seconds(attempt),
+            )
+            if time.monotonic() >= deadline:
+                raise PipelineDeadlineExceeded("model request deadline exceeded")
+            if delay is None:
                 # Do not expose provider exception strings (keys, URLs, request bodies).
                 if isinstance(error, ValueError):
                     raise ValueError("model response processing failed") from None
                 raise ProviderRequestError(
                     "provider request failed (" + type(error).__name__ + ")",
-                    details=_safe_provider_error(error),
+                    retryable=retryable, details=details,
                 ) from None
             self._raise_if_cancelled()
-            wait_until = min(time.monotonic() + _retry_delay_seconds(attempt), deadline)
+            wait_until = min(time.monotonic() + delay, deadline)
             while time.monotonic() < wait_until:
                 self._raise_if_cancelled()
                 time.sleep(min(0.05, max(0, wait_until - time.monotonic())))
 
     def _raise_if_cancelled(self):
         if self.cancellation_check is not None and self.cancellation_check():
-            raise ProviderRequestError("model request cancelled")
+            raise PipelineCancelled("model request cancelled")
 
     def _validate_sdk_options(self, resolved):
         options = resolved.serialize()
@@ -698,12 +725,7 @@ class UnifiedLLMClient:
         reason = None
         try:
             if response.status_code != 200:
-                raise ProviderRequestError(
-                    "provider HTTP failure",
-                    retryable=response.status_code == 429
-                    or response.status_code >= 500,
-                    details={"http_status": response.status_code},
-                )
+                raise _http_provider_error(response)
             for data in json_stream(response.iter_content(chunk_size=8192)):
                 message = data.get("message") or {}
                 if "usage" in message:
@@ -858,12 +880,7 @@ class UnifiedLLMClient:
         text = ""
         try:
             if response.status_code != 200:
-                raise ProviderRequestError(
-                    "provider HTTP failure",
-                    retryable=response.status_code == 429
-                    or response.status_code >= 500,
-                    details={"http_status": response.status_code},
-                )
+                raise _http_provider_error(response)
             for data in json_stream(response.iter_content(chunk_size=8192)):
                 if "usageMetadata" in data:
                     c.observe(data["usageMetadata"])

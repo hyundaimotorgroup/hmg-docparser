@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 
 import json
 import shutil
@@ -184,6 +185,8 @@ class WholePageLLMProcessorNode(Node):
                 )
                 response = adapter.invoke(request)
                 text = _whole_page_text(response, policy=options["prompt_policy"])
+            except (PipelineCancelled, PipelineDeadlineExceeded):
+                raise
             except Exception as exc:
                 record_page_failure(page, "whole_page_llm", exc)
                 text = ""

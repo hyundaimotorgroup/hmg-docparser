@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
+from core.adapters.storage.local import write_atomic_text
 import mimetypes
 from pathlib import Path
 import shutil
@@ -46,6 +47,7 @@ class DocumentPipelineBatchResult:
     mode: str
     results_by_file: dict[str, PipelineRunResult] = field(default_factory=dict)
     skipped_files: list[str] = field(default_factory=list)
+    result_status_by_file: dict[str, str] = field(default_factory=dict)
 
 
 def run_document_pipeline_from_config_path(
@@ -59,6 +61,7 @@ def run_document_pipeline_from_config_path(
     progress_job_state: MutableMapping[str, MutableMapping[str, object]] | None = None,
     runtime_config: Mapping[str, Any] | None = None,
     cancellation_check: Callable[[], bool] | None = None,
+    retain_results: bool = True,
 ) -> DocumentPipelineBatchResult:
     raw_config = _load_raw_config(config_path)
     native_config = load_native_runtime_config(raw_config)
@@ -78,6 +81,7 @@ def run_document_pipeline_from_config_path(
         progress_job_state=progress_job_state,
         runtime_config=runtime_config,
         cancellation_check=cancellation_check,
+        retain_results=retain_results,
     )
 
 
@@ -94,6 +98,7 @@ def run_document_pipeline(
     progress_job_state: MutableMapping[str, MutableMapping[str, object]] | None = None,
     runtime_config: Mapping[str, Any] | None = None,
     cancellation_check: Callable[[], bool] | None = None,
+    retain_results: bool = True,
 ) -> DocumentPipelineBatchResult:
     suppress_pdf_parser_warnings()
 
@@ -142,8 +147,9 @@ def run_document_pipeline(
             progress_job_state=progress_job_state,
             runtime_config=runtime_config,
             cancellation_check=cancellation_check,
+            retain_results=retain_results,
         )
-        statuses = [run.metadata_by_node.get(compiled.graph.output_node, {}).get("result_status", "complete") for run in result.results_by_file.values()]
+        statuses = list(result.result_status_by_file.values())
         result_status = "complete_with_errors" if any(s != "complete" for s in statuses) else "complete"
         if statuses and all(s == "failed" for s in statuses):
             result_status = "failed"
@@ -221,13 +227,15 @@ def _run_native_graph_pipeline(
     progress_job_state: MutableMapping[str, MutableMapping[str, object]] | None,
     runtime_config: Mapping[str, Any] | None,
     cancellation_check: Callable[[], bool] | None,
+    retain_results: bool,
 ) -> DocumentPipelineBatchResult:
     raw_limits = raw_config.get("document_limits")
     if raw_limits is not None and not isinstance(raw_limits, Mapping):
         raise ValueError("document_limits must be a mapping")
     limits = DocumentLimits.from_mapping(raw_limits)
+    skipped_files = []
     file_list, pdf_page_dict = prepare_input_files(
-        config.inputs, config.outputs, limits=limits
+        config.inputs, config.outputs, limits=limits, skipped_files=skipped_files
     )
     progress_tracker.init_job(
         job_id,
@@ -237,7 +245,7 @@ def _run_native_graph_pipeline(
         },
     )
 
-    result = DocumentPipelineBatchResult(job_id=job_id, mode="native")
+    result = DocumentPipelineBatchResult(job_id=job_id, mode="native", skipped_files=skipped_files)
     runtime_registry = registry or build_default_node_registry()
     node_weights = _build_node_progress_weights(compiled)
     for source_path in file_list:
@@ -285,13 +293,22 @@ def _run_native_graph_pipeline(
                 },
                 cancellation_check=cancellation_check,
             )
-            result.results_by_file[basename] = run_result
             _raise_if_cancelled(cancellation_check)
             _write_final_document_markdown(
                 config, basename, run_result, compiled.graph.output_node
             )
+            result.result_status_by_file[basename] = run_result.metadata_by_node[compiled.graph.output_node]["result_status"]
+            if retain_results:
+                result.results_by_file[basename] = run_result
+            # The executor in runner.run has joined before the file can finish.
+            del run_result
         finally:
-            _cleanup_temp_page_artifacts(compiled, config.outputs, basename)
+            try:
+                progress_tracker.finish_file(job_id, basename, retain_details=retain_results)
+            except Exception:
+                safe_accounting_diagnostic(job_id, "accounting file cleanup failed")
+            finally:
+                _cleanup_temp_page_artifacts(compiled, config.outputs, basename)
 
     return result
 
@@ -414,7 +431,7 @@ def _write_final_document_markdown(
         state = document_result_status(document)
         run_result.metadata_by_node.setdefault(output_node, {})["result_status"] = state
     if document is not None and document.markdown:
-        final_path.write_text(document.markdown, encoding="utf-8")
+        write_atomic_text(final_path, document.markdown)
         print(f"최종 markdown 저장 완료: {final_path} <- native document result")
         return str(final_path)
 
@@ -431,9 +448,7 @@ def _write_final_document_markdown(
             source_path = Path(artifact.path)
             document.markdown = source_path.read_text(encoding="utf-8")
             run_result.metadata_by_node.setdefault(output_node, {})["result_status"] = document_result_status(document)
-            final_path.write_text(
-                document.markdown, encoding="utf-8"
-            )
+            write_atomic_text(final_path, document.markdown)
             print(f"최종 markdown 저장 완료: {final_path} <- {source_path.name}")
             return str(final_path)
 

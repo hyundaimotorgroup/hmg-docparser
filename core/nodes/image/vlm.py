@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 
 from core.domain.layout.models import PageEnrichedDTO, PageLayoutDTO
 from core.engine.runtime.time_budget import remaining_timeout_seconds
@@ -113,6 +114,8 @@ class ImageVLMProcessorNode(Node):
                         source_node_id=context.node_id,
                     )
                 )
+            except (PipelineCancelled, PipelineDeadlineExceeded):
+                raise
             except Exception as exc:
                 record_page_failure(page_layout.page, "image_vlm", exc)
                 enriched_pages.append(

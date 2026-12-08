@@ -3,10 +3,10 @@ from __future__ import annotations
 import math
 import time
 
-from core.engine.runtime.cancellation import PipelineCancelled
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 
 
-class BlockContextDeadlineExceeded(RuntimeError):
+class BlockContextDeadlineExceeded(PipelineDeadlineExceeded):
     pass
 
 

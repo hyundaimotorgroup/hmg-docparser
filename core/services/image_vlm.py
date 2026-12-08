@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -188,6 +189,8 @@ def _process_image_block(
             "title": title,
             "used_vlm": use_vlm_parse,
         }
+    except (PipelineCancelled, PipelineDeadlineExceeded):
+        raise
     except Exception as exc:
         return {
             "markdown": "",

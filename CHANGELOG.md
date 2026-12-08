@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-08
+
+### Changed
+
+- Use page/ordinal table IDs with compact summaries; legacy IDs remain supported.
+- Reduce CLI batch memory usage while preserving Python API result retention.
+
+### Fixed
+
+- Preserve nested tables, validate cell spans and correct JSON prompt examples.
+- Retry confirmed pool timeouts up to five total attempts within the deadline.
+- Save final Markdown atomically.
+
+## [1.0.0]
+
 ### Added
 
 - Load built-in model capabilities lazily with safe basic-call fallback, validate operator rules strictly, and support inheriting built-in identities. Unsupported explicit reasoning still fails before transport. See [usage](docs/llm-inference.md#model-capabilities-and-operator-extensions).

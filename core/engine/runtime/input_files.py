@@ -14,6 +14,7 @@ def prepare_input_files(
     *,
     max_pdf_bytes: int = DEFAULT_MAX_PDF_BYTES,
     limits: DocumentLimits | None = None,
+    skipped_files: list[str] | None = None,
 ):
     pdf_page_dict = {}
 
@@ -26,6 +27,9 @@ def prepare_input_files(
         file_list = [input_path]
 
     output_path = Path(output_path)
+    if skipped_files is not None:
+        skipped_files.extend(Path(f).stem for f in file_list
+                             if os.path.isfile(f) and (output_path / f"{Path(f).stem}.md").exists())
     candidate_files = [
         f for f in file_list
         if os.path.isfile(f) and not (output_path / f"{Path(f).stem}.md").exists()

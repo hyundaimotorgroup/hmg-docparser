@@ -1,5 +1,9 @@
 # LLM/VLM 추가 요청, reasoning, 사용량·비용
 
+확인된 HTTP 500 `Pool#acquire(Duration)` timeout은 최초 요청을 포함해 최대 5회
+시도하며 대기는 5/10/20/30초입니다. 다른 오류의 기존 한도는 유지하고,
+취소와 전체 시간 제한이 우선합니다.
+
 일반 chat 노드 여섯 개 모두 `pipeline.nodes[].node_config.user_prompt`를 지원합니다: `image_vlm_processor`, `table_vlm_caption_maker`, `text_markdown_llm_merger`, `text_image_vlm_merger`, `global_context_extraction_vlm_merger`, `whole_page_llm_processor`. 고정 지시·few-shot·출력 계약은 system, 실제 OCR·Markdown·이미지·추가 요청은 user로 전달합니다. Whole-page의 기존 `prompt`는 신뢰된 system 지시입니다. 모델 응답은 단일 `output` 문자열을 가진 객체이며, 그 Markdown 본문만 문서에 넣습니다. PDF 내장 텍스트 경로는 계속 모델을 호출하지 않습니다. Dolphin/router/OCR의 별도 프로토콜은 유지합니다.
 
 ```yaml

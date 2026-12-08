@@ -3,16 +3,21 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections.abc import Callable, Sequence
 from pathlib import Path
+import time
 
 from PIL import Image
 
 from core.adapters.models import build_chat_model_adapter
+from core.adapters.models.unified_client import ProviderRequestError
+from core.domain.model_errors import RequestRetryBudget
+from core.engine.runtime.block_context_budget import BlockContextBudget
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 from core.domain.document.models import DocumentDTO
 from core.domain.markdown.models import PageMarkdownDTO
 from core.interfaces.adapters import ChatModelAdapter, ChatModelRequest
 from core.prompts.vlm import build_task_prompt_vlm, get_schema_vlm
 from core.services.markdown_document_assemble import assemble_merged_pages_document
-from core.services.structured_markdown_restore import context_for_pages, restore_model_outputs
+from core.services.structured_markdown_restore import context_for_pages, restore_model_outputs, validate_model_table_references
 from core.services.page_failures import (
     failure_markdown,
     page_failures,
@@ -140,6 +145,8 @@ def merge_one_page_image(
             recovery_dir,
             inference_options,
         )
+    except (PipelineCancelled, PipelineDeadlineExceeded):
+        raise
     except Exception as exc:
         failure = record_page_failure(page.page, "text_image_vlm_merge", exc)
         body, cot = restore_model_outputs(_page_body(page.markdown), _page_body(page.cot_markdown) if page.cot_markdown is not None else "", page.structured_blocks, page=page.page, context=context, recovery_dir=recovery_dir)
@@ -179,37 +186,69 @@ def _merge_one_page(
     inference_options: dict | None = None,
 ) -> tuple[str, str]:
     image = _render_page_image(page_markdown)
-    result = adapter.invoke(
-        ChatModelRequest(
-            prompt="",
-            task_prompt=build_task_prompt_vlm(
-                prompt_key,
-                {"text": _page_body(page_markdown.markdown)},
-                (inference_options or {}).get("user_prompt"),
-                policy=(inference_options or {}).get("prompt_policy"),
-            ),
-            **(inference_options or {}),
-            model_name=model_name,
-            images=[image],
-            schema=get_schema_vlm(schema_key),
-            base_url=base_url,
-            api_key=api_key,
-            api_version=api_version,
-            project_id=project_id,
-            api_type=api_type,
-            extra_body=extra_body,
-            usage_callback=usage_callback,
-            trace_metadata={
-                **trace_metadata,
-                "page_no": page_markdown.page.page_no,
-                "task_name": task_name,
-            },
-            timeout_seconds=timeout_seconds,
-        )
-    )
-    from core.services.model_output import validate_model_output
-
-    result = validate_model_output(result, get_schema_vlm(schema_key))
+    options = dict(inference_options or {})
+    control = BlockContextBudget(timeout_seconds or 600.0, options.get("cancellation_check") or trace_metadata.get("_cancellation_check"), options.get("deadline_monotonic"))
+    retry_budget = RequestRetryBudget(2)
+    feedback = None
+    try:
+        for attempt in range(1, retry_budget.max_attempts + 1):
+            control.checkpoint()
+            data = {"text": _page_body(page_markdown.markdown)}
+            if feedback:
+                data["validation_feedback"] = feedback
+            request = ChatModelRequest(
+                prompt="",
+                task_prompt=build_task_prompt_vlm(
+                    prompt_key,
+                    data,
+                    options.get("user_prompt"),
+                    policy=options.get("prompt_policy"),
+                ),
+                **{key: value for key, value in options.items() if key not in {"retry_max_attempts", "deadline_monotonic", "cancellation_check", "strict_response"}},
+                retry_max_attempts=1, strict_response=True,
+                deadline_monotonic=control.deadline_monotonic,
+                cancellation_check=control.cancellation_check,
+                model_name=model_name,
+                images=[image],
+                schema=get_schema_vlm(schema_key),
+                base_url=base_url,
+                api_key=api_key,
+                api_version=api_version,
+                project_id=project_id,
+                api_type=api_type,
+                extra_body=extra_body,
+                usage_callback=usage_callback,
+                trace_metadata={
+                    **trace_metadata,
+                    "page_no": page_markdown.page.page_no,
+                    "task_name": task_name,
+                    "processing_attempt": attempt,
+                },
+                timeout_seconds=control.remaining_seconds(),
+            )
+            try:
+                result = adapter.invoke(request)
+                from core.services.model_output import validate_model_output
+                result = validate_model_output(result, get_schema_vlm(schema_key))
+                validate_model_table_references(result["output"], data["text"], page_markdown.structured_blocks,
+                                                context_for_pages(page_markdown).literal_references)
+                control.checkpoint()
+                break
+            except (PipelineCancelled, PipelineDeadlineExceeded):
+                raise
+            except (ProviderRequestError, ValueError) as exc:
+                pool = isinstance(exc, ProviderRequestError) and exc.details.get("code") == "pool_acquire_timeout"
+                delay = retry_budget.delay(attempt, pool_timeout=pool,
+                                           retryable=isinstance(exc, ValueError) or exc.retryable)
+                if delay is None:
+                    raise
+                feedback = "입력의 표 ID, 순서, 요약과 실패 상태를 생략하거나 바꾸지 말고 그대로 복사하세요."
+                wait_until = time.monotonic() + delay
+                while time.monotonic() < wait_until:
+                    control.checkpoint()
+                    time.sleep(min(0.05, max(0.0, wait_until - time.monotonic())))
+    finally:
+        image.close()
     structured_blocks = page_markdown.structured_blocks
     output_text, cot_text = restore_model_outputs(
         _normalize_output_text(result), _build_cot_text(result), structured_blocks,

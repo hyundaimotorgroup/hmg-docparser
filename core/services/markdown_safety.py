@@ -37,7 +37,7 @@ def sanitize_output_markdown(markdown):
 
     Consumers must still render Markdown with raw HTML disabled or a sanitizer.
     """
-    from core.services.structured_tables import sanitize_table_html
+    from core.services.structured_tables import sanitize_table_html, table_fragment_ranges
 
     tables = []
     # Pick markers absent from the input so provider text cannot impersonate a table.
@@ -45,17 +45,21 @@ def sanitize_output_markdown(markdown):
     while marker in markdown:
         marker += "_"
 
-    def table_fragment(match):
+    pieces = []
+    end = 0
+    for start, stop in table_fragment_ranges(markdown):
+        pieces.append(markdown[end:start])
+        # Keep the existing sanitizer; only the outer-table boundary changes.
+        fragment = markdown[start:stop]
         try:
-            value = sanitize_table_html(match.group(0))
+            value = sanitize_table_html(fragment)
         except ValueError:
-            value = html.escape(match.group(0))
+            value = html.escape(fragment)
         tables.append(value)
-        return f"{marker}{len(tables) - 1}END"
-
-    markdown = re.sub(
-        r"<table\b[^>]*>.*?</table\s*>", table_fragment, markdown, flags=re.I | re.S
-    )
+        pieces.append(f"{marker}{len(tables) - 1}END")
+        end = stop
+    pieces.append(markdown[end:])
+    markdown = ''.join(pieces)
     # Outside validated tables, escape every HTML tag, including entity-obfuscated
     # URLs and custom elements; attribute blacklists cannot establish safety.
     markdown = re.sub(r"<[^>]+>", lambda m: html.escape(m.group(0)), markdown)

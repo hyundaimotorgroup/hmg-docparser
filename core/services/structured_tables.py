@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from html.parser import HTMLParser
 
 from bs4 import BeautifulSoup
 
@@ -26,6 +27,92 @@ _TABLE_FORMAT_ALIASES = {
     "md": TableOutputFormat.MARKDOWN,
     **{item.value: item for item in TableOutputFormat},
 }
+
+
+def table_fragment_ranges(value: str):
+    """Find whole outer tables, including all nested tables."""
+    depth = 0
+    start = None
+    for match in re.finditer(r"</?table\b[^>]*>", value, re.I):
+        if match.group().startswith("</"):
+            if depth:
+                depth -= 1
+                if not depth:
+                    yield start, match.end()
+                    start = None
+        else:
+            if not depth:
+                start = match.start()
+            depth += 1
+    if start is not None:
+        yield start, len(value)
+
+
+class _TableStructureParser(HTMLParser):
+    """Check explicit structural tags before a forgiving HTML parser repairs them."""
+    structural = {"table", "thead", "tbody", "tfoot", "tr", "td", "th"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.structural:
+            return
+        parent = self.stack[-1] if self.stack else None
+        allowed = {
+            "table": {None, "td", "th"},
+            "thead": {"table"}, "tbody": {"table"}, "tfoot": {"table"},
+            "tr": {"table", "thead", "tbody", "tfoot"},
+            "td": {"tr"}, "th": {"tr"},
+        }
+        if parent not in allowed[tag]:
+            raise ValueError("invalid table element nesting")
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in self.structural:
+            return
+        if not self.stack or self.stack.pop() != tag:
+            raise ValueError("unbalanced table structural tags")
+
+
+def validate_source_table_html(value: str) -> None:
+    parser = _TableStructureParser()
+    parser.feed(value)
+    parser.close()
+    if parser.stack:
+        raise ValueError("unclosed table structural tags")
+    soup = BeautifulSoup(value or "", "html.parser")
+    tables = soup.find_all("table")
+    if not tables:
+        raise ValueError("table output must contain a table")
+    for table in tables:
+        rows = [row for row in table.find_all("tr") if row.find_parent("table") is table]
+        cells = [cell for row in rows for cell in row.find_all(["td", "th"], recursive=False)]
+        if not cells or not any(cell.get_text(strip=True) for cell in cells):
+            raise ValueError("table output contains no usable cells")
+        occupied = set()
+        for row_no, row in enumerate(rows):
+            column = 0
+            for cell in row.find_all(["td", "th"], recursive=False):
+                spans = []
+                for name in ("rowspan", "colspan"):
+                    raw = str(cell.get(name, "1"))
+                    if not re.fullmatch(r"[0-9]+", raw) or not 1 <= int(raw) <= 1000:
+                        raise ValueError("invalid table span")
+                    spans.append(int(raw))
+                rowspan, colspan = spans
+                if row_no + rowspan > len(rows):
+                    raise ValueError("rowspan exceeds table rows")
+                while (row_no, column) in occupied:
+                    column += 1
+                positions = {(r, c) for r in range(row_no, row_no + rowspan)
+                             for c in range(column, column + colspan)}
+                if positions & occupied:
+                    raise ValueError("overlapping table spans")
+                occupied.update(positions)
+                column += colspan
 
 
 def parse_table_output_format(
@@ -74,6 +161,7 @@ def render_validated_table(
     *,
     nested_table_prefix: str | None = None,
 ) -> str:
+    validate_source_table_html(table_html)
     sanitized_html = sanitize_table_html(table_html)
     table_format = parse_table_output_format(output_format)
     rendered = render_table_html(

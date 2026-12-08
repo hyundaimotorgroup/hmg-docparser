@@ -357,7 +357,7 @@ def _html_table_to_markdown_flat(table_html: str) -> str:
     def _escape_md(text: str) -> str:
         if text is None:
             return ""
-        return str(text).replace("|", r"\|")
+        return re.sub(r"\r\n?|\n", "<br>", str(text)).replace("|", r"\|")
 
     def _normalize_row(row, width: int):
         if len(row) < width:
@@ -553,6 +553,9 @@ def render_table_html(
         return normalize_escaped_html(table_html).strip()
 
     if output_format == "markdown":
+        soup = BeautifulSoup(table_html, "html.parser")
+        if any(table.find_parent("table") is not None for table in soup.find_all("table")):
+            return normalize_escaped_html(table_html).strip()
         return html_table_to_markdown(table_html, nested_table_prefix=nested_table_prefix)
     if output_format == "json":
         return convert_html_tables_to_json_text(

@@ -9,7 +9,7 @@ from core.services.markdown_safety import sanitize_output_markdown
 from core.domain.model_errors import EmptyModelResponse
 
 
-def validate_model_output(value, schema=None, *, policy=DEFAULT_PROMPT_POLICY):
+def validate_model_output(value, schema=None, *, policy=DEFAULT_PROMPT_POLICY, table_output=False):
     if schema is None:
         if not isinstance(value, str):
             raise ValueError("provider returned non-text output")
@@ -43,6 +43,10 @@ def validate_model_output(value, schema=None, *, policy=DEFAULT_PROMPT_POLICY):
             raise ValueError("provider returned non-text structured output")
         if required_output and not value["output"].strip():
             raise EmptyModelResponse("empty_structured_output")
+        if table_output:
+            from core.prompts.utils import strip_code_fence
+            from core.services.structured_tables import validate_source_table_html
+            validate_source_table_html(strip_code_fence(value["output"]))
         sanitized = sanitize_output_markdown(value["output"])
         if required_output and not sanitized.strip():
             raise ValueError("model output empty after safety processing")

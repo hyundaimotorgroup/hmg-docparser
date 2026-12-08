@@ -88,7 +88,7 @@ def node_model_options(context, level=None):
 
 def node_inference_options(context):
     options = node_model_options(context)
-    return {
+    result = {
         k: v
         for k, v in options.items()
         if k
@@ -101,6 +101,11 @@ def node_inference_options(context):
             "capability_registry",
         }
     }
+    result["cancellation_check"] = context.metadata.get("cancellation_check")
+    deadline = context.metadata.get("runtime_config", {}).get("mlapi_deadline_monotonic")
+    if deadline is not None:
+        result["deadline_monotonic"] = deadline
+    return result
 
 
 def validate_model_routes(nodes, *, registry=None):

@@ -18,7 +18,9 @@ def run(config_path: str) -> None:
     from core.engine.runtime import run_document_pipeline_from_config_path
     from core.observability import CliProgressObserver
 
-    run_document_pipeline_from_config_path(config_path, observers=[CliProgressObserver()])
+    run_document_pipeline_from_config_path(
+        config_path, observers=[CliProgressObserver()], retain_results=False,
+    )
 
 
 if __name__ == "__main__":

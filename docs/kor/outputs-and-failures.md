@@ -1,5 +1,13 @@
 # 출력과 실패
 
+표 참조는 `[[TABLE_BLOCK:table_p12_t2]]`처럼 페이지·표 순번을 사용하며 이전 ID도
+지원합니다. 요약은 앞 20문자와 필요한 경우 `...`로 축약하고 최종 출력에는 전체 표를
+복원합니다. 중첩표는 HTML로 보존하며 잘못된 셀 병합과 빈 표는 실패로 기록합니다.
+
+Python API는 `results_by_file`을 기본 보관합니다. `retain_results=False`이면 문서
+저장 후 결과 객체를 해제하며 CLI는 이 방식을 사용합니다. 두 방식 모두 중간·최종
+Markdown을 저장하고 `result_status_by_file`을 제공합니다. 최종 Markdown은 원자적으로 저장합니다.
+
 > 원문: [outputs-and-failures.md](../outputs-and-failures.md). 한국어 번역본입니다.
 
 선택한 YAML의 `output_dir`가 출력 루트입니다. local 기본 입력은 `mixed_source_9p.pdf`이며 최종 파일은 `tmp/local_quickstart/mixed_source_9p.md`, 중간 조립 파일은 `mixed_source_9p_GLOBAL_CONTEXT_EXT.md`입니다. 출력 노드는 `global_context_assemble`입니다. 예전 local의 pdfplumber/LAYOUT/COMBINE_TEXT 파일과 3페이지 실행 기록은 이전 그래프에 해당합니다.

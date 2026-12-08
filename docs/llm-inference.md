@@ -1,5 +1,9 @@
 # LLM/VLM prompts, reasoning and accounting
 
+Confirmed HTTP 500 `Pool#acquire(Duration)` timeouts allow up to five total
+attempts, with waits of 5/10/20/30 seconds. Other error limits are unchanged;
+cancellation and the overall deadline take precedence.
+
 All six general chat nodes accept `pipeline.nodes[].node_config.user_prompt`: `image_vlm_processor`, `table_vlm_caption_maker`, `text_markdown_llm_merger`, `text_image_vlm_merger`, `global_context_extraction_vlm_merger`, and `whole_page_llm_processor`. Fixed instructions, examples and output contracts are system messages. OCR, Markdown, images and additional requests are user data. Whole-page `prompt` remains a trusted system instruction; its model response uses an object with a single `output` string, and only that Markdown body enters the document. Native PDF text still bypasses the model. Dolphin, router and OCR protocols are independent.
 
 ```yaml

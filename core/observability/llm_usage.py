@@ -413,6 +413,7 @@ def persistent_metadata(value):
                 name: value
                 for name, value in item.items()
                 if (name == "http_status" and type(value) is int)
+                or (name == "pool_timeout_ms" and type(value) is int)
                 or (
                     name in {"exception_type", "code", "param", "type"}
                     and isinstance(value, str)

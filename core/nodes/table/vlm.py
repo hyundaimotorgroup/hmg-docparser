@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 
 from core.domain.layout.models import PageEnrichedDTO, PageLayoutDTO
 from core.engine.runtime.time_budget import remaining_timeout_seconds
@@ -99,7 +100,7 @@ class TableVLMCaptionMakerNode(Node):
                     enriched_pages.append(
                         PageEnrichedDTO(
                             page=page_layout.page,
-                            blocks=[],
+                            blocks=ordered,
                             source_node_id=context.node_id,
                         )
                     )
@@ -111,6 +112,8 @@ class TableVLMCaptionMakerNode(Node):
                         source_node_id=context.node_id,
                     )
                 )
+            except (PipelineCancelled, PipelineDeadlineExceeded):
+                raise
             except Exception as exc:
                 record_page_failure(page_layout.page, "table_vlm", exc)
                 enriched_pages.append(

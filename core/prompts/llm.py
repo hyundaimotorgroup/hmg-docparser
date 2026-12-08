@@ -143,9 +143,9 @@ S23, Z flip 7
 [예시4]
 <__INPUT_TEXT_1__>
 {EXAMPLE_TABLE_TOKENS[3]}
-header: 제품명 | 가격 | 할인율
-first_row: 치약 | 5000 | 10%
-last_row: 라면 | 670 | 5%
+header: 제품명, 가격, 할인율
+first_row: 치약, 5000, 10%
+last_row: 라면, 670, 5%
 * 위의 가격은 달라질 수 있음.
 
 <__INPUT_TEXT_2__>
@@ -154,7 +154,7 @@ last_row: 라면 | 670 | 5%
 
 {{
   "reasoning": "원본 문서는 마트의 가격안내 테이블로 보입니다. text1의 placeholder 안에 text2의 테이블성 텍스트가 포함되어 있을 가능성이 높습니다. 테이블 placeholder는 후속 작업에서 실제 테이블로 대체되므로 그대로 유지하고, text2의 테이블성 텍스트는 합치지 않고 무시합니다. 공지 문구만 정리해서 남깁니다.",
-  "output": "{EXAMPLE_TABLE_TOKENS[3]}\nheader: 제품명 | 가격 | 할인율\nfirst_row: 치약 | 5000 | 10%\nlast_row: 라면 | 670 | 5%\n* 위의 가격은 달라질 수 있음."
+  "output": "{EXAMPLE_TABLE_TOKENS[3]}\nheader: 제품명, 가격, 할인율\nfirst_row: 치약, 5000, 10%\nlast_row: 라면, 670, 5%\n* 위의 가격은 달라질 수 있음."
 }}
 
 

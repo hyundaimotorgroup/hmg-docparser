@@ -33,6 +33,16 @@ for restoring all-page refinement with `[]`.
 
 ## Tables and page errors
 
+Table references use page/ordinal IDs such as `[[TABLE_BLOCK:table_p12_t2]]`;
+legacy IDs remain supported. Summaries use the first 20 characters plus `...`
+when needed; final output preserves full tables, including nested HTML tables.
+Invalid cell spans and empty tables are reported as failures.
+
+Python APIs retain `results_by_file` by default. Set `retain_results=False` to
+release results after saving each document; the CLI uses this mode.
+Both modes save intermediate and final Markdown and provide `result_status_by_file`.
+Final Markdown is saved atomically.
+
 If Global Context refinement fails after successful upstream extraction, the
 document retains that page's Markdown, restored tables and image references,
 followed by an error marker. Page failure metadata is retained. An inherited

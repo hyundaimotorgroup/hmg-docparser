@@ -8,6 +8,13 @@
 
 ## 오프라인 검사
 
+파싱 안정화 회귀는 합성 입력과 대체 제공자를 사용하며 외부 모델을 호출하지 않습니다.
+
+```bash
+python -m pip install pytest
+python -m pytest -q tests/test_parsing_stability.py tests/test_batch_stability.py
+```
+
 ```bash
 python main.py --help
 python -m pip check
@@ -71,18 +78,6 @@ bash scripts/verify_local_quickstart_clean_conda.sh configs/local_quickstart.yam
 `tmp/paddle_fonts/`에 내려받아 재사용합니다. 환경변수나 `.env`의
 `PADDLE_PDX_LOCAL_FONT_FILE_PATH`로 폰트를 직접 지정할 수도 있습니다.
 전체 옵션은 `--help`를 참고하세요.
-
-회귀 비교 전 옵션을 확인합니다.
-
-```bash
-python tools/default_config_regression.py --help
-```
-
-`--config`, `--input`, 프로필별 `--output-root`를 선택합니다. 최초 허가된 기준은
-`--record-baseline`, 비교는 같은 선택에서 이 옵션 없이 실행합니다. 제공자 호출 전에
-미치환 pipeline hash와 입력 hash를 확인하며 기준 누락·불일치, 빈 출력·페이지 오류를
-거부합니다. quickstart와 default 기준을 섞지 마세요. 모델 변동은 토큰·문자열 유사도
-외의 검토가 필요할 수 있습니다.
 
 후보 커밋·명령·환경/의존성·설정/입력 해시·모델/서버 버전·문서/비용 전제·결과·산출물을
 기록하고 공유 전 [데이터 처리](privacy-and-data-handling.md)를 따릅니다. Confluence

@@ -30,9 +30,13 @@ class _ProgressTracker:
             "status": status,
             "files": files,
             "stages": {},
+            "finished_stage_total": 0.0,
+            "finished_stage_done": 0.0,
+            "finished_files": set(),
             "llm_usage": self._new_llm_usage_state(),
             "_usage_reducer": UsageReducer(),
             "pdf_page_dict": self._build_pdf_pages(files),
+            "page_count": sum(self._build_pdf_pages(files).values()),
             "started_at_epoch": now,
             "finished_at_epoch": None,
         }
@@ -70,7 +74,9 @@ class _ProgressTracker:
                 self._jobs[job_id] = self._new_job_state()
             job = self._jobs[job_id]
             job["files"].setdefault(file_id, {"page_count": int(max(page_count, 0))})
-            job["pdf_page_dict"].setdefault(file_id, int(max(page_count, 0)))
+            if file_id not in job["pdf_page_dict"]:
+                job["pdf_page_dict"][file_id] = int(max(page_count, 0))
+                job["page_count"] += int(max(page_count, 0))
 
     def register_stage(
         self,
@@ -295,13 +301,24 @@ class _ProgressTracker:
             if job_id not in self._jobs:
                 self._jobs[job_id] = self._new_job_state()
             job = self._jobs[job_id]
+            if (record.get("metadata") or {}).get("document_id") in job["finished_files"]:
+                raise ValueError("accounting callback arrived after file completion")
             reducer = job.setdefault("_usage_reducer", UsageReducer())
             reducer.add(record)
-            errors = job.get("llm_usage", {}).get("export_errors", [])
-            job["llm_usage"] = reducer.summary(
-                page_count=sum(job.get("pdf_page_dict", {}).values())
-            )
-            job["llm_usage"]["export_errors"] = errors
+
+    def finish_file(self, job_id: str, file_id: str, *, retain_details: bool = False) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job["finished_files"].add(file_id)
+            reducer = job["_usage_reducer"]
+            if not retain_details:
+                for key, stage in list(job["stages"].items()):
+                    if stage["file_id"] == file_id:
+                        job["finished_stage_total"] += stage["total"]
+                        job["finished_stage_done"] += stage["done"]
+                        del job["stages"][key]
+        if not retain_details:
+            reducer.finish_file()
 
     def get_llm_records(self, job_id):
         with self._lock:
@@ -319,7 +336,7 @@ class _ProgressTracker:
             if len(errors) < 10:
                 errors.append(error)
 
-    def get_progress(self, job_id: str, detail: bool = False) -> dict:
+    def get_progress(self, job_id: str, detail: bool = False, *, include_usage: bool = True) -> dict:
         with self._lock:
             if job_id not in self._jobs:
                 return {
@@ -331,8 +348,8 @@ class _ProgressTracker:
 
             job = self._jobs[job_id]
             stages = job["stages"]
-            total = sum(stage["total"] for stage in stages.values())
-            completed = sum(stage["done"] for stage in stages.values())
+            total = job["finished_stage_total"] + sum(stage["total"] for stage in stages.values())
+            completed = job["finished_stage_done"] + sum(stage["done"] for stage in stages.values())
 
             status = job.get("status")
             if status == "done":
@@ -346,52 +363,54 @@ class _ProgressTracker:
                 "completed_steps": completed,
                 "percent": percent,
                 "elapsed_seconds": self._elapsed_seconds(job),
-                "llm_usage": deepcopy(
-                    job.get("llm_usage", self._new_llm_usage_state())
-                ),
             }
-            if not detail:
-                return result
+            reducer = job["_usage_reducer"]
+            page_count = job["page_count"]
+            errors = list(job.get("llm_usage", {}).get("export_errors", []))
 
-            file_detail = {}
-            for file_id, file_meta in job["files"].items():
-                file_stages = {
-                    stage_key: stage
-                    for stage_key, stage in stages.items()
-                    if stage["file_id"] == file_id
-                }
-                f_total = sum(s["total"] for s in file_stages.values())
-                f_done = sum(s["done"] for s in file_stages.values())
-                f_percent = round(f_done / f_total * 100, 2) if f_total > 0 else 0.0
-                file_detail[file_id] = {
-                    "page_count": file_meta.get("page_count", 0),
-                    "total_steps": f_total,
-                    "completed_steps": f_done,
-                    "percent": f_percent,
-                    "pages": self._build_page_progress(
-                        file_stages=file_stages,
-                        page_count=int(file_meta.get("page_count", 0) or 0),
-                        job_done=(status == "done"),
-                    ),
-                    "stages": {
-                        stage_key: {
-                            "name": stage["name"],
-                            "total": stage["total"],
-                            "done": stage["done"],
-                            "percent": round(stage["done"] / stage["total"] * 100, 2)
-                            if stage["total"] > 0
-                            else 0.0,
-                            "status": stage["status"],
-                            "error": stage.get("error"),
-                            "elapsed_seconds": _stage_elapsed_seconds(stage),
-                            "scopes": stage.get("scopes", {}),
-                            "meta": stage.get("meta", {}),
-                        }
-                        for stage_key, stage in file_stages.items()
-                    },
-                }
-            result["files"] = file_detail
-            return result
+            if detail:
+                file_detail = {}
+                for file_id, file_meta in job["files"].items():
+                    file_stages = {
+                        stage_key: stage
+                        for stage_key, stage in stages.items()
+                        if stage["file_id"] == file_id
+                    }
+                    f_total = sum(s["total"] for s in file_stages.values())
+                    f_done = sum(s["done"] for s in file_stages.values())
+                    f_percent = round(f_done / f_total * 100, 2) if f_total > 0 else 0.0
+                    file_detail[file_id] = {
+                        "page_count": file_meta.get("page_count", 0),
+                        "total_steps": f_total,
+                        "completed_steps": f_done,
+                        "percent": f_percent,
+                        "pages": self._build_page_progress(
+                            file_stages=file_stages,
+                            page_count=int(file_meta.get("page_count", 0) or 0),
+                            job_done=(status == "done"),
+                        ),
+                        "stages": {
+                            stage_key: {
+                                "name": stage["name"],
+                                "total": stage["total"],
+                                "done": stage["done"],
+                                "percent": round(stage["done"] / stage["total"] * 100, 2)
+                                if stage["total"] > 0
+                                else 0.0,
+                                "status": stage["status"],
+                                "error": stage.get("error"),
+                                "elapsed_seconds": _stage_elapsed_seconds(stage),
+                                "scopes": stage.get("scopes", {}),
+                                "meta": stage.get("meta", {}),
+                            }
+                            for stage_key, stage in file_stages.items()
+                        },
+                    }
+                result["files"] = file_detail
+        if include_usage:
+            result["llm_usage"] = reducer.summary(page_count=page_count)
+            result["llm_usage"]["export_errors"] = errors
+        return result
 
     def _build_page_progress(
         self,

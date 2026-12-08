@@ -32,6 +32,29 @@ class StructuredRestoreResult:
     removed_references: list[str] = field(default_factory=list)
 
 
+def validate_model_table_references(text, source, blocks, literal_references=()):
+    """Validate the transmitted contract; keep conservative restoration separate."""
+    if TABLE_REFERENCE_RE.findall(text) != TABLE_REFERENCE_RE.findall(source):
+        raise ValueError("changed_table_reference_order_or_count")
+    known = {block.placeholder: block for block in blocks}
+    literals = Counter(literal_references)
+    for match in TABLE_REFERENCE_RE.finditer(text):
+        token = match.group()
+        if literals[token]:
+            literals[token] -= 1
+            continue
+        block = known.get(token)
+        if block is None:
+            continue  # Incomplete registries retain the existing restoration policy.
+        summary = (block.summary or '').strip()
+        if summary:
+            suffix = '\n' + summary
+            stop = match.end() + len(suffix)
+            if (not text[match.end():].startswith(suffix)
+                    or (stop < len(text) and text[stop] not in '\r\n')):
+                raise ValueError("changed_table_summary_or_state")
+
+
 def restore_structured_markdown(
     text: str,
     structured_blocks: list[StructuredMarkdownBlockDTO],

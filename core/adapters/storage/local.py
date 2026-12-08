@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import os
+import tempfile
 from typing import TYPE_CHECKING
 
 from core.domain.artifacts import ArtifactRef
@@ -9,6 +11,21 @@ from core.interfaces.adapters import ArtifactStore
 
 if TYPE_CHECKING:
     from PIL import Image
+
+
+def write_atomic_text(path: str | Path, text: str) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
 
 
 class LocalArtifactStore(ArtifactStore):

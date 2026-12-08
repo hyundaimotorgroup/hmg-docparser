@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from core.engine.runtime.cancellation import PipelineCancelled, PipelineDeadlineExceeded
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -160,7 +161,7 @@ def _parse_table_block(
         )
         from core.services.model_output import validate_model_output
 
-        result = validate_model_output(result, get_schema_vlm("TABLE_PARSE"))
+        result = validate_model_output(result, get_schema_vlm("TABLE_PARSE"), table_output=True)
         if not isinstance(result, dict):
             raise ValueError("table VLM provider returned a non-object response")
         table_html = str(result.get("output", ""))
@@ -177,12 +178,15 @@ def _parse_table_block(
             "reasoning": reasoning,
             **crop_result,
         }
+    except (PipelineCancelled, PipelineDeadlineExceeded):
+        raise
     except Exception as exc:
         return {
             "rendered_text": "",
             "render_format": parse_table_output_format(table_output_format).value,
             "html_raw": "",
             "error": "model block processing failed (" + type(exc).__name__ + ")",
+            **(crop_result if "crop_result" in locals() else {}),
         }
     finally:
         if image is not None:
